@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Game SGM - Fix Final</title>
+<title>Game SGM - Fix Random & Fallback</title>
 <style>
   body { background:#F9F5F0; color:#344F1F; font-family:system-ui,Segoe UI,Roboto,Arial; text-align:center; padding:20px; }
   .arena { display:flex; justify-content:center; align-items:center; margin-top:20px; gap:28px; }
@@ -11,6 +11,8 @@
   .finger { display:flex; align-items:center; justify-content:center; height:86px; font-size:44px; background:#ffffff; border-radius:10px; cursor:pointer; transition:opacity .32s, transform .18s, background .18s; user-select:none; -webkit-user-select:none; }
   .finger:active { transform:translateY(2px); }
   .finger.dead { opacity:.32; pointer-events:none; transform:scale(.94); background:#e6e6e6; }
+  .finger.killed { animation:shake .4s; background:#ffb3b3 !important; }
+  @keyframes shake { 0%{transform:translateX(0);} 25%{transform:translateX(-5px);} 50%{transform:translateX(5px);} 75%{transform:translateX(-5px);} 100%{transform:translateX(0);} }
   .status { margin-top:18px; font-size:16px; background:#F4991A; color:#F9F5F0; padding:10px 14px; border-radius:8px; display:inline-block; }
   .modal { position:fixed; top:0;left:0;width:100%;height:100%; background:rgba(0,0,0,0.6); display:flex; align-items:center; justify-content:center; z-index:1000; }
   .modal-content { background:#F2EAD3; color:#344F1F; padding:18px; border-radius:10px; text-align:center; width:88%; max-width:360px; box-shadow:0 12px 30px rgba(0,0,0,0.18); }
@@ -23,19 +25,19 @@
 </head>
 <body>
   <h1>GAME SGM</h1>
-  <p>Klik komputer (kanan) untuk menyerang — komputer akan membalas.</p>
+  <p>Klik jari komputer (kanan) untuk menyerang — komputer akan membalas.</p>
 
   <div class="arena" aria-live="polite">
-    <div class="hand" id="player" aria-label="Tangan pemain">
-      <div class="finger" id="p_g" data-role="g" role="button" aria-pressed="false">🐘</div>
-      <div class="finger" id="p_m" data-role="m" role="button" aria-pressed="false">🧍</div>
-      <div class="finger" id="p_s" data-role="s" role="button" aria-pressed="false">🐜</div>
+    <div class="hand" id="player">
+      <div class="finger" id="p_g" data-role="g">🐘</div>
+      <div class="finger" id="p_m" data-role="m">🧍</div>
+      <div class="finger" id="p_s" data-role="s">🐜</div>
     </div>
 
-    <div class="hand" id="computer" aria-label="Tangan komputer">
-      <div class="finger" id="c_g" data-role="g" role="button" aria-pressed="false">🐘</div>
-      <div class="finger" id="c_m" data-role="m" role="button" aria-pressed="false">🧍</div>
-      <div class="finger" id="c_s" data-role="s" role="button" aria-pressed="false">🐜</div>
+    <div class="hand" id="computer">
+      <div class="finger" id="c_g" data-role="g">🐘</div>
+      <div class="finger" id="c_m" data-role="m">🧍</div>
+      <div class="finger" id="c_s" data-role="s">🐜</div>
     </div>
   </div>
 
@@ -66,105 +68,156 @@
   </div>
 
 <script>
+/* Rules: player kill X -> computer ideally kills rules[X] on player */
 const rules = { m:'s', g:'m', s:'g' };
 let gameOver = false;
 let locked = false;
 
-function kill(id){
-  const el = document.getElementById(id);
-  if(!el) return;
-  el.classList.add('dead');
-  el.setAttribute('aria-pressed','true');
-}
-function isAlive(id){ const el=document.getElementById(id); return el && !el.classList.contains('dead'); }
-function compCounter(playerKill){ return rules[playerKill]; }
-function getRemaining(prefix){ return ['g','m','s'].find(r => isAlive(`${prefix}_${r}`)); }
-function countAlive(prefix){ return ['g','m','s'].reduce((a,r)=> a+(isAlive(`${prefix}_${r}`)?1:0),0); }
+/* util */
+function el(id){ return document.getElementById(id); }
 function label(r){ return r==='g'?'Gajah':(r==='m'?'Manusia':'Semut'); }
+function kill(id){
+  const e = el(id);
+  if(!e) return;
+  e.classList.add('killed');
+  setTimeout(()=>{
+    e.classList.remove('killed');
+    e.classList.add('dead');
+    e.setAttribute('aria-pressed','true');
+  },400);
+}
+function isAlive(id){
+  const e = el(id);
+  return e && !e.classList.contains('dead');
+}
+function getRemaining(prefix){
+  return ['g','m','s'].find(r => isAlive(`${prefix}_${r}`)) || null;
+}
+function randomRemaining(prefix){
+  const arr = ['g','m','s'].filter(r => isAlive(`${prefix}_${r}`));
+  if(arr.length === 0) return null;
+  return arr[Math.floor(Math.random()*arr.length)];
+}
+function countAlive(prefix){
+  return ['g','m','s'].reduce((a,r)=> a + (isAlive(`${prefix}_${r}`)?1:0), 0);
+}
+function compCounter(role){ return rules[role]; }
 
+/* check end only when both sides have exactly 1 finger left */
 function checkEndGame(){
   const pAlive = countAlive('p'), cAlive = countAlive('c');
   if(pAlive===1 && cAlive===1 && !gameOver){
-    const pRem=getRemaining('p'), cRem=getRemaining('c');
-    let winnerText="Seri.";
+    const pRem = getRemaining('p'), cRem = getRemaining('c');
+    let winnerText = "Seri.";
     if((pRem==='m'&&cRem==='g')||(pRem==='s'&&cRem==='m')||(pRem==='g'&&cRem==='s')){
-      winnerText="Komputer menang wekwkwkwkw";
+      winnerText = "Komputer menang hayyukk 😎";
     } else if((cRem==='m'&&pRem==='g')||(cRem==='s'&&pRem==='m')||(cRem==='g'&&pRem==='s')){
-      winnerText="Anda menang!!! 🎉";
+      winnerText = "Anda menang!!! 🎉";
     }
-    gameOver=true;
-    document.getElementById('endText').textContent=winnerText+" Mau main lagi?";
-    document.getElementById('endModal').style.display='flex';
-    document.getElementById('endModal').setAttribute('aria-hidden','false');
+    gameOver = true;
+    el('endText').textContent = winnerText + " Mau main lagi?";
+    el('endModal').style.display = 'flex';
+    el('endModal').setAttribute('aria-hidden','false');
   }
 }
 
+/* reset/close */
 function resetGame(){
-  gameOver=false; locked=false;
-  document.querySelectorAll('.finger').forEach(f=>f.classList.remove('dead'));
-  document.getElementById('status').textContent="Giliran Anda: klik komputer.";
-  document.getElementById('endModal').style.display='none';
-  document.getElementById('startModal').style.display='flex';
-  document.getElementById('startModal').setAttribute('aria-hidden','false');
+  gameOver = false;
+  locked = false;
+  document.querySelectorAll('.finger').forEach(f => f.classList.remove('dead','killed'));
+  el('status').textContent = "Giliran Anda: klik jari komputer.";
+  el('endModal').style.display = 'none';
+  el('startModal').style.display = 'flex';
+  el('startModal').setAttribute('aria-hidden','false');
 }
-
 function closeGame(){
-  document.getElementById('endModal').style.display='none';
-  document.getElementById('endModal').setAttribute('aria-hidden','true');
-  document.getElementById('status').textContent="Terima kasih sudah bermain!";
+  el('endModal').style.display = 'none';
+  el('endModal').setAttribute('aria-hidden','true');
+  el('status').textContent = "Terima kasih sudah bermain!";
 }
 
+/* Player clicks computer finger to kill it */
 function playerAttack(compRole){
-  if(gameOver||locked) return;
-  const compId=`c_${compRole}`;
+  if(gameOver || locked) return;
+  const compId = `c_${compRole}`;
   if(!isAlive(compId)) return;
 
-  // Player kill
+  // player kills computer finger
   kill(compId);
-  document.getElementById('status').textContent=`Anda membunuh ${label(compRole)} komputer!`;
+  el('status').textContent = `Anda membunuh ${label(compRole)} komputer!`;
 
-  // 🔥 cek langsung setelah player attack
+  // immediately check end (in case 1v1 just happened)
   checkEndGame();
   if(gameOver) return;
 
-  // Computer counter
-  locked=true;
-  const counter=compCounter(compRole);
-  const playerTargetId=`p_${counter}`;
+  // computer should counter
+  locked = true;
+  // ideal counter based on mapping
+  let counterRole = compCounter(compRole);
+  // if ideal target is already dead, pick random alive player finger
+  if(!isAlive(`p_${counterRole}`)){
+    counterRole = randomRemaining('p');
+  }
+  // if no player alive (edge), just unlock and check
+  if(!counterRole){
+    locked = false;
+    checkEndGame();
+    return;
+  }
+
+  const targetId = `p_${counterRole}`;
   setTimeout(()=>{
-    if(isAlive(playerTargetId)){
-      kill(playerTargetId);
-      document.getElementById('status').textContent+=` Komputer balas bunuh ${label(counter)} Anda!`;
+    if(isAlive(targetId)){
+      kill(targetId);
+      el('status').textContent += ` Komputer balas bunuh ${label(counterRole)} Anda!`;
+    } else {
+      // if target died meanwhile (rare), pick fallback random
+      const fallback = randomRemaining('p');
+      if(fallback){
+        kill(`p_${fallback}`);
+        el('status').textContent += ` Komputer balas bunuh ${label(fallback)} Anda!`;
+      } else {
+        el('status').textContent += ` (tidak ada target untuk dibunuh)`;
+      }
     }
-    locked=false;
+    locked = false;
     checkEndGame();
   },700);
 }
 
+/* Computer performs first move (when player chose 'second') - now random */
 function computerFirstMove(){
-  locked=true;
-  const pref=isAlive('p_m')?'m':getRemaining('p');
-  if(!pref){ locked=false; return; }
-  document.getElementById('status').textContent=`Komputer membunuh ${label(pref)} Anda!`;
+  locked = true;
+  // pick random alive player finger (not deterministic)
+  const pref = randomRemaining('p');
+  if(!pref){
+    locked = false;
+    return;
+  }
+  el('status').textContent = `Komputer membunuh ${label(pref)} Anda!`;
   setTimeout(()=>{
     kill(`p_${pref}`);
-    locked=false;
-    checkEndGame(); // cek setelah komputer langkah pertama
+    locked = false;
+    checkEndGame();
   },550);
 }
 
+/* attach handlers */
 document.querySelectorAll('#computer .finger').forEach(f=>{
-  f.addEventListener('click',()=>playerAttack(f.dataset.role),{passive:true});
+  f.addEventListener('click', ()=> playerAttack(f.dataset.role), {passive:true});
 });
 
+/* start behavior */
 function startGame(turn){
-  document.getElementById('startModal').style.display='none';
-  document.getElementById('startModal').setAttribute('aria-hidden','true');
-  if(turn==='first'){
-    document.getElementById('status').textContent="Giliran Anda: klik komputer.";
+  el('startModal').style.display = 'none';
+  el('startModal').setAttribute('aria-hidden','true');
+  if(turn === 'first'){
+    el('status').textContent = "Giliran Anda: klik jari komputer.";
   } else {
-    document.getElementById('status').textContent="Komputer mulai duluan!";
-    setTimeout(()=>computerFirstMove(),200);
+    el('status').textContent = "Komputer mulai duluan!";
+    // small delay so modal vanishes smoothly
+    setTimeout(()=> computerFirstMove(), 220);
   }
 }
 </script>
